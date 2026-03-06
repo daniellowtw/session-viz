@@ -268,6 +268,9 @@ fn strip_metadata_prefix(text: &str) -> &str {
             "Untrusted context",
             "<<<EXTERNAL_UNTRUSTED",
             "<<<END_EXTERNAL",
+            "Source: Channel metadata",
+            "UNTRUSTED channel metadata",
+            "Slack channel",
             "<@",
         ];
 
