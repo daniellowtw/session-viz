@@ -4,6 +4,7 @@ import type { Project, SessionSummary, SessionDetail } from './types'
 import { ProjectList } from './components/ProjectList'
 import { SessionList } from './components/SessionList'
 import { SessionViewer } from './components/SessionViewer'
+import { SearchPanel } from './components/SearchPanel'
 
 export default function App() {
   // Projects
@@ -24,6 +25,29 @@ export default function App() {
   const [sessionError, setSessionError] = useState<string | null>(null)
 
   const [showDebug, setShowDebug] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+
+  const jumpToSession = (projectId: string, sessionId: string) => {
+    const proj = projects.find(p => p.id === projectId)
+    if (proj) {
+      // Switching project triggers session list reload; set selectedId after.
+      setActiveProject(proj)
+    }
+    setSelectedId(sessionId)
+    setSearchOpen(false)
+  }
+
+  // Global Cmd/Ctrl+K to open search
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setSearchOpen(true)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   // Load projects on mount
   useEffect(() => {
@@ -67,12 +91,23 @@ export default function App() {
 
   if (!activeProject) {
     return (
-      <ProjectList
-        projects={projects}
-        loading={projectsLoading}
-        error={projectsError}
-        onSelect={setActiveProject}
-      />
+      <>
+        <ProjectList
+          projects={projects}
+          loading={projectsLoading}
+          error={projectsError}
+          onSelect={setActiveProject}
+          onOpenSearch={() => setSearchOpen(true)}
+        />
+        {searchOpen && (
+          <SearchPanel
+            scopedProjectId={null}
+            scopedProjectName={null}
+            onJump={jumpToSession}
+            onClose={() => setSearchOpen(false)}
+          />
+        )}
+      </>
     )
   }
 
@@ -87,6 +122,7 @@ export default function App() {
           error={sessionsError}
           projectName={activeProject.name}
           onBack={() => setActiveProject(null)}
+          onOpenSearch={() => setSearchOpen(true)}
         />
       </div>
 
@@ -99,6 +135,15 @@ export default function App() {
           onToggleDebug={() => setShowDebug(v => !v)}
         />
       </div>
+
+      {searchOpen && (
+        <SearchPanel
+          scopedProjectId={activeProject.id}
+          scopedProjectName={activeProject.name}
+          onJump={jumpToSession}
+          onClose={() => setSearchOpen(false)}
+        />
+      )}
     </div>
   )
 }

@@ -10,9 +10,10 @@ interface Props {
   error: string | null
   projectName: string
   onBack: () => void
+  onOpenSearch: () => void
 }
 
-export function SessionList({ sessions, selectedId, onSelect, loading, error, projectName, onBack }: Props) {
+export function SessionList({ sessions, selectedId, onSelect, loading, error, projectName, onBack, onOpenSearch }: Props) {
   const [query, setQuery] = useState('')
 
   const filtered = query.trim()
@@ -36,11 +37,20 @@ export function SessionList({ sessions, selectedId, onSelect, loading, error, pr
         <h1 className="text-xs font-mono font-medium text-gray-700 mb-2 truncate" title={projectName}>{projectName}</h1>
         <input
           type="text"
-          placeholder="Search sessions…"
+          placeholder="Filter sessions by title…"
           value={query}
           onChange={e => setQuery(e.target.value)}
           className="w-full text-sm px-2 py-1.5 border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-400"
         />
+        <button
+          onClick={onOpenSearch}
+          className="w-full mt-1.5 text-xs text-left text-blue-600 hover:text-blue-800 flex items-center gap-1"
+          title="Search message content (⌘K / Ctrl+K)"
+        >
+          <span>🔍</span>
+          <span>Search message content…</span>
+          <span className="ml-auto text-gray-400 font-mono">⌘K</span>
+        </button>
         {!loading && (
           <p className="text-xs text-gray-400 mt-1">{filtered.length} session{filtered.length !== 1 ? 's' : ''}</p>
         )}

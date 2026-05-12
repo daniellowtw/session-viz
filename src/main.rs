@@ -2,12 +2,13 @@ mod session;
 
 use anyhow::Result;
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{header, StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::get,
     Json, Router,
 };
+use serde::Deserialize;
 use clap::Parser;
 use rust_embed::RustEmbed;
 use serde_json::{json, Value};
@@ -93,6 +94,7 @@ async fn main() -> Result<()> {
             "/api/projects/:project/sessions/:id",
             get(api_get_session),
         )
+        .route("/api/search", get(api_search))
         .fallback(static_handler)
         .layer(CorsLayer::permissive())
         .with_state(state);
@@ -133,5 +135,29 @@ async fn api_get_session(
     match session::load_session(&dir, &id) {
         Ok(detail) => Ok(Json(json!(detail))),
         Err(e) => Err((StatusCode::NOT_FOUND, e.to_string())),
+    }
+}
+
+#[derive(Deserialize)]
+struct SearchParams {
+    q: String,
+    #[serde(default)]
+    project: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+async fn api_search(
+    Query(params): Query<SearchParams>,
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let q = params.q.trim();
+    if q.is_empty() {
+        return Ok(Json(json!([])));
+    }
+    let limit = params.limit.unwrap_or(500).min(2000);
+    match session::search(&state.projects_dir, q, params.project.as_deref(), limit) {
+        Ok(hits) => Ok(Json(json!(hits))),
+        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
     }
 }

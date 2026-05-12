@@ -1,4 +1,4 @@
-import type { Project, SessionDetail, SessionSummary } from './types'
+import type { Project, SearchHit, SessionDetail, SessionSummary } from './types'
 
 const BASE = ''
 
@@ -19,5 +19,16 @@ export async function fetchSession(project: string, id: string): Promise<Session
     `${BASE}/api/projects/${encodeURIComponent(project)}/sessions/${encodeURIComponent(id)}`
   )
   if (!res.ok) throw new Error(`Failed to fetch session: ${res.statusText}`)
+  return res.json()
+}
+
+export async function searchSessions(
+  query: string,
+  project?: string,
+): Promise<SearchHit[]> {
+  const params = new URLSearchParams({ q: query })
+  if (project) params.set('project', project)
+  const res = await fetch(`${BASE}/api/search?${params.toString()}`)
+  if (!res.ok) throw new Error(`Failed to search: ${res.statusText}`)
   return res.json()
 }

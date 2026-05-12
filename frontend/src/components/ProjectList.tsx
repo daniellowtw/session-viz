@@ -7,9 +7,10 @@ interface Props {
   loading: boolean
   error: string | null
   onSelect: (project: Project) => void
+  onOpenSearch: () => void
 }
 
-export function ProjectList({ projects, loading, error, onSelect }: Props) {
+export function ProjectList({ projects, loading, error, onSelect, onOpenSearch }: Props) {
   const [query, setQuery] = useState('')
 
   const filtered = query.trim()
@@ -18,9 +19,20 @@ export function ProjectList({ projects, loading, error, onSelect }: Props) {
 
   return (
     <div className="flex flex-col h-full bg-gray-50">
-      <header className="border-b border-gray-200 bg-white px-6 py-4">
-        <h1 className="text-lg font-semibold text-gray-800">session-viz</h1>
-        <p className="text-xs text-gray-500 mt-0.5">Browse Claude Code sessions by project</p>
+      <header className="border-b border-gray-200 bg-white px-6 py-4 flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-lg font-semibold text-gray-800">session-viz</h1>
+          <p className="text-xs text-gray-500 mt-0.5">Browse Claude Code sessions by project</p>
+        </div>
+        <button
+          onClick={onOpenSearch}
+          className="text-xs text-blue-600 hover:text-blue-800 border border-blue-200 rounded px-2 py-1 flex items-center gap-1 whitespace-nowrap"
+          title="Search across all sessions (⌘K / Ctrl+K)"
+        >
+          <span>🔍</span>
+          <span>Search all sessions</span>
+          <span className="text-gray-400 font-mono ml-1">⌘K</span>
+        </button>
       </header>
 
       <div className="px-6 py-3 bg-white border-b border-gray-200">

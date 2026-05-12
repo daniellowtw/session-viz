@@ -9,9 +9,9 @@ use walkdir::WalkDir;
 /// A project — a top-level directory under ~/.claude/projects
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ProjectSummary {
-    /// Directory name (encoded path, e.g. "-home-daniel-co-foodie")
+    /// Directory name (encoded path, e.g. "-home-user-co-foo")
     pub id: String,
-    /// Decoded path (e.g. "/home/daniel/co/foodie")
+    /// Decoded path (e.g. "/home/user/co/foo")
     pub name: String,
     pub session_count: usize,
     /// Most-recent session timestamp, used for sorting
@@ -41,8 +41,22 @@ pub struct SessionDetail {
     pub events: Vec<Value>,
 }
 
+/// A single match returned by cross-session search
+#[derive(Debug, Serialize)]
+pub struct SearchHit {
+    pub project_id: String,
+    pub project_name: String,
+    pub session_id: String,
+    pub session_title: String,
+    pub event_id: String,
+    pub timestamp: String,
+    /// "user" | "assistant" | "thinking" | "tool:<Name>" | "toolResult"
+    pub role: String,
+    pub snippet: String,
+}
+
 /// Decode a ~/.claude/projects directory name back into a filesystem path.
-/// Claude Code encodes paths by replacing '/' with '-', so "-home-daniel-co-foo" → "/home/daniel/co/foo".
+/// Claude Code encodes paths by replacing '/' with '-', so "-home-user-co-foo" → "/home/user/co/foo".
 /// We naively replace '-' with '/' — there's no inverse for paths containing real '-' chars, but
 /// it's the convention Claude Code uses.
 pub fn decode_project_name(dir_name: &str) -> String {
@@ -616,6 +630,325 @@ fn normalize_message_event(val: Value, ev_type: &str) -> Value {
         out["parentId"] = Value::String(p);
     }
     out
+}
+
+/// Search across sessions for the given query (case-insensitive substring).
+///
+/// - `root`: projects dir
+/// - `project_filter`: if Some, restrict to that single project dir; else all projects
+/// - `max_results`: hard cap (results are truncated, not ranked)
+///
+/// Returns hits in file-walk order; the frontend can sort if it wants.
+pub fn search(
+    root: &Path,
+    query: &str,
+    project_filter: Option<&str>,
+    max_results: usize,
+) -> Result<Vec<SearchHit>> {
+    let mut hits: Vec<SearchHit> = Vec::new();
+    let q_lower = query.to_lowercase();
+    if q_lower.is_empty() {
+        return Ok(hits);
+    }
+
+    if !root.exists() {
+        return Ok(hits);
+    }
+
+    let project_dirs: Vec<PathBuf> = if let Some(p) = project_filter {
+        let d = root.join(p);
+        if d.is_dir() { vec![d] } else { vec![] }
+    } else {
+        WalkDir::new(root)
+            .max_depth(1)
+            .min_depth(1)
+            .into_iter()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().is_dir())
+            .map(|e| e.path().to_path_buf())
+            .collect()
+    };
+
+    'outer: for project_path in project_dirs {
+        let project_id = match project_path.file_name().and_then(|n| n.to_str()) {
+            Some(n) => n.to_string(),
+            None => continue,
+        };
+        let project_name = decode_project_name(&project_id);
+
+        for entry in WalkDir::new(&project_path)
+            .max_depth(1)
+            .into_iter()
+            .filter_map(|e| e.ok())
+        {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if !fname.ends_with(".jsonl") {
+                continue;
+            }
+            if fname.contains(".deleted.") || fname.contains(".reset.") {
+                continue;
+            }
+
+            match search_file(path, &q_lower, &project_id, &project_name) {
+                Ok(mut file_hits) => {
+                    hits.append(&mut file_hits);
+                    if hits.len() >= max_results {
+                        hits.truncate(max_results);
+                        break 'outer;
+                    }
+                }
+                Err(e) => eprintln!("Warning: search skipping {}: {}", path.display(), e),
+            }
+        }
+    }
+
+    Ok(hits)
+}
+
+/// Per-file scan: derive title from first user text, collect matches.
+fn search_file(
+    path: &Path,
+    q_lower: &str,
+    project_id: &str,
+    project_name: &str,
+) -> Result<Vec<SearchHit>> {
+    const MAX_HITS_PER_SESSION: usize = 20;
+
+    let file = File::open(path).context("open file")?;
+    let reader = BufReader::new(file);
+
+    let filename = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_string();
+    let id_from_filename = filename.trim_end_matches(".jsonl").to_string();
+
+    // Deferred matches — we don't know the title until we've seen the first user text.
+    struct Pending {
+        event_id: String,
+        timestamp: String,
+        role: String,
+        snippet: String,
+    }
+    let mut pending: Vec<Pending> = Vec::new();
+    let mut session_id = String::new();
+    let mut first_user_text: Option<String> = None;
+
+    for line in reader.lines() {
+        let line = line.context("read line")?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let val: Value = match serde_json::from_str(&line) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+
+        if session_id.is_empty() {
+            if let Some(sid) = val.get("sessionId").and_then(|v| v.as_str()) {
+                session_id = sid.to_string();
+            }
+        }
+
+        let ev_type = val.get("type").and_then(|t| t.as_str()).unwrap_or("");
+        let timestamp = val
+            .get("timestamp")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let event_id = val
+            .get("uuid")
+            .or_else(|| val.get("id"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+
+        let role = val
+            .pointer("/message/role")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+
+        if role == "user" && first_user_text.is_none() && !is_pure_tool_result_user(&val) {
+            first_user_text = extract_first_user_text(&val);
+        }
+
+        if pending.len() >= MAX_HITS_PER_SESSION {
+            continue;
+        }
+
+        // Pull text fragments by category, attempt match on each
+        collect_matches_from_event(
+            &val,
+            ev_type,
+            role,
+            q_lower,
+            &event_id,
+            &timestamp,
+            &mut |role, snippet| {
+                if pending.len() < MAX_HITS_PER_SESSION {
+                    pending.push(Pending {
+                        event_id: event_id.clone(),
+                        timestamp: timestamp.clone(),
+                        role,
+                        snippet,
+                    });
+                }
+            },
+        );
+    }
+
+    if session_id.is_empty() {
+        session_id = id_from_filename;
+    }
+    let title = derive_title(first_user_text.as_deref(), &session_id);
+
+    Ok(pending
+        .into_iter()
+        .map(|p| SearchHit {
+            project_id: project_id.to_string(),
+            project_name: project_name.to_string(),
+            session_id: session_id.clone(),
+            session_title: title.clone(),
+            event_id: p.event_id,
+            timestamp: p.timestamp,
+            role: p.role,
+            snippet: p.snippet,
+        })
+        .collect())
+}
+
+/// Inspect every relevant text fragment inside an event and emit a (role, snippet)
+/// for each one that contains the query. Multiple matches per event are possible
+/// (e.g. a tool call with both input and a separate text block).
+fn collect_matches_from_event(
+    val: &Value,
+    ev_type: &str,
+    role: &str,
+    q_lower: &str,
+    _event_id: &str,
+    _timestamp: &str,
+    push: &mut impl FnMut(String, String),
+) {
+    // OpenClaw or Claude Code message events
+    let is_message = ev_type == "message" || ev_type == "user" || ev_type == "assistant";
+    if !is_message {
+        return;
+    }
+
+    let content = match val.pointer("/message/content") {
+        Some(c) => c,
+        None => return,
+    };
+
+    let primary_role = if !role.is_empty() {
+        role.to_string()
+    } else {
+        ev_type.to_string()
+    };
+
+    if let Some(s) = content.as_str() {
+        if let Some(snip) = snippet_if_match(s, q_lower) {
+            push(primary_role.clone(), snip);
+        }
+        return;
+    }
+
+    if let Some(arr) = content.as_array() {
+        for block in arr {
+            let bt = block.get("type").and_then(|t| t.as_str()).unwrap_or("");
+            match bt {
+                "text" => {
+                    if let Some(t) = block.get("text").and_then(|v| v.as_str()) {
+                        if let Some(snip) = snippet_if_match(t, q_lower) {
+                            push(primary_role.clone(), snip);
+                        }
+                    }
+                }
+                "thinking" => {
+                    if let Some(t) = block.get("thinking").and_then(|v| v.as_str()) {
+                        if let Some(snip) = snippet_if_match(t, q_lower) {
+                            push("thinking".to_string(), snip);
+                        }
+                    }
+                }
+                "tool_use" => {
+                    let name = block
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("tool");
+                    let input_str =
+                        serde_json::to_string(block.get("input").unwrap_or(&Value::Null))
+                            .unwrap_or_default();
+                    if let Some(snip) = snippet_if_match(&input_str, q_lower) {
+                        push(format!("tool:{}", name), snip);
+                    }
+                }
+                "tool_result" => {
+                    let text = match block.get("content") {
+                        Some(Value::String(s)) => s.clone(),
+                        Some(Value::Array(arr)) => arr
+                            .iter()
+                            .filter_map(|b| {
+                                if b.get("type").and_then(|t| t.as_str()) == Some("text") {
+                                    b.get("text").and_then(|v| v.as_str()).map(|s| s.to_string())
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                        _ => String::new(),
+                    };
+                    if let Some(snip) = snippet_if_match(&text, q_lower) {
+                        push("toolResult".to_string(), snip);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// If `text` contains `q_lower` (case-insensitive), return a snippet showing
+/// ~60 chars of context on each side of the first match. Otherwise None.
+fn snippet_if_match(text: &str, q_lower: &str) -> Option<String> {
+    // Cheap case-insensitive substring search by lowercasing both sides.
+    // For typical session sizes this is fine; if it ever shows up in profiles,
+    // swap in a SIMD or memchr-based searcher.
+    let hay = text.to_lowercase();
+    let byte_idx = hay.find(q_lower)?;
+
+    // byte_idx is a valid char boundary in `hay`, but `text` may have different
+    // byte offsets (lowercase can change char width for some scripts). Walk
+    // character by character on `text` to find the equivalent byte offset.
+    // Approximation: lowercase mapping is mostly 1:1 for ASCII / Latin / CJK,
+    // so we just use the same byte_idx — and clamp to char boundaries.
+    let start = clamp_to_char_boundary(text, byte_idx.saturating_sub(60));
+    let end = clamp_to_char_boundary(text, (byte_idx + q_lower.len() + 100).min(text.len()));
+    let mut snip = String::new();
+    if start > 0 {
+        snip.push('…');
+    }
+    snip.push_str(&text[start..end].replace('\n', " "));
+    if end < text.len() {
+        snip.push('…');
+    }
+    Some(snip)
+}
+
+fn clamp_to_char_boundary(s: &str, mut idx: usize) -> usize {
+    if idx >= s.len() {
+        return s.len();
+    }
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
 }
 
 fn translate_content_block(block: Value) -> Value {
