@@ -81,6 +81,7 @@ function deriveSessionMeta(session: SessionDetail): SessionMeta {
   let agent: string | null = null
   let cwd: string | null = null
 
+  cwd = session.cwd ?? null
   for (const ev of session.events) {
     if (ev.timestamp > lastTimestamp) lastTimestamp = ev.timestamp
     if (ev.type === 'session') {
@@ -93,6 +94,8 @@ function deriveSessionMeta(session: SessionDetail): SessionMeta {
       messageCount++
       const cost = ev.message?.usage?.cost?.total
       if (cost) totalCost += cost
+      const m = ev.message?.model
+      if (m && !models.includes(m)) models.push(m)
     }
   }
 
@@ -157,27 +160,23 @@ function EventList({ events, showDebug }: { events: SessionEvent[]; showDebug: b
   )
 }
 
-/** Map toolCall id → result text blocks */
+/** Map toolCall id → result text */
 function buildToolResultMap(events: SessionEvent[]): Map<string, string> {
   const map = new Map<string, string>()
   for (const ev of events) {
     if (ev.type !== 'message' || ev.message?.role !== 'toolResult') continue
     for (const block of ev.message.content ?? []) {
-      if (block.type === 'text') {
-        // Try to find the associated toolCallId from the event
-        // toolResult messages have content that maps back to the tool call
-        // We'll store by event id and also look for toolCallId on the block
+      if (block.type === 'toolResult') {
+        const id = block.toolCallId
+        const text = block.text ?? (block.content ?? [])
+          .filter(b => b.type === 'text')
+          .map(b => (b as { type: 'text'; text: string }).text)
+          .join('\n')
+        if (id) map.set(id, text)
+      } else if (block.type === 'text') {
         const tb = block as { type: 'text'; text: string; toolCallId?: string }
         if (tb.toolCallId) map.set(tb.toolCallId, tb.text)
       }
-    }
-    // Also store by event parentId as fallback
-    if (ev.parentId) {
-      const text = (ev.message.content ?? [])
-        .filter(b => b.type === 'text')
-        .map(b => (b as { type: 'text'; text: string }).text)
-        .join('\n')
-      if (!map.has(ev.parentId)) map.set(ev.parentId, text)
     }
   }
   return map

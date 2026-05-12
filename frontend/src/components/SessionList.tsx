@@ -8,9 +8,11 @@ interface Props {
   onSelect: (id: string) => void
   loading: boolean
   error: string | null
+  projectName: string
+  onBack: () => void
 }
 
-export function SessionList({ sessions, selectedId, onSelect, loading, error }: Props) {
+export function SessionList({ sessions, selectedId, onSelect, loading, error, projectName, onBack }: Props) {
   const [query, setQuery] = useState('')
 
   const filtered = query.trim()
@@ -25,7 +27,13 @@ export function SessionList({ sessions, selectedId, onSelect, loading, error }: 
     <div className="flex flex-col h-full border-r border-gray-200 bg-gray-50">
       {/* Header */}
       <div className="p-3 border-b border-gray-200 bg-white">
-        <h1 className="text-sm font-semibold text-gray-700 mb-2">session-viz</h1>
+        <button
+          onClick={onBack}
+          className="text-xs text-blue-600 hover:text-blue-800 mb-1.5 flex items-center gap-1"
+        >
+          <span>←</span><span>Projects</span>
+        </button>
+        <h1 className="text-xs font-mono font-medium text-gray-700 mb-2 truncate" title={projectName}>{projectName}</h1>
         <input
           type="text"
           placeholder="Search sessions…"

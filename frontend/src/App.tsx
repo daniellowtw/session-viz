@@ -1,14 +1,23 @@
 import { useState, useEffect } from 'react'
-import { fetchSessions, fetchSession } from './api'
-import type { SessionSummary, SessionDetail } from './types'
+import { fetchProjects, fetchSessions, fetchSession } from './api'
+import type { Project, SessionSummary, SessionDetail } from './types'
+import { ProjectList } from './components/ProjectList'
 import { SessionList } from './components/SessionList'
 import { SessionViewer } from './components/SessionViewer'
 
 export default function App() {
+  // Projects
+  const [projects, setProjects] = useState<Project[]>([])
+  const [projectsLoading, setProjectsLoading] = useState(true)
+  const [projectsError, setProjectsError] = useState<string | null>(null)
+  const [activeProject, setActiveProject] = useState<Project | null>(null)
+
+  // Sessions (within active project)
   const [sessions, setSessions] = useState<SessionSummary[]>([])
-  const [sessionsLoading, setSessionsLoading] = useState(true)
+  const [sessionsLoading, setSessionsLoading] = useState(false)
   const [sessionsError, setSessionsError] = useState<string | null>(null)
 
+  // Selected session
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [session, setSession] = useState<SessionDetail | null>(null)
   const [sessionLoading, setSessionLoading] = useState(false)
@@ -16,35 +25,59 @@ export default function App() {
 
   const [showDebug, setShowDebug] = useState(false)
 
-  // Load session list on mount
+  // Load projects on mount
   useEffect(() => {
-    setSessionsLoading(true)
-    fetchSessions()
+    setProjectsLoading(true)
+    fetchProjects()
       .then(data => {
-        setSessions(data)
-        setSessionsError(null)
+        setProjects(data)
+        setProjectsError(null)
       })
+      .catch(e => setProjectsError(e.message))
+      .finally(() => setProjectsLoading(false))
+  }, [])
+
+  // Load sessions when project selected
+  useEffect(() => {
+    if (!activeProject) {
+      setSessions([])
+      return
+    }
+    setSessionsLoading(true)
+    setSessionsError(null)
+    setSelectedId(null)
+    setSession(null)
+    fetchSessions(activeProject.id)
+      .then(data => setSessions(data))
       .catch(e => setSessionsError(e.message))
       .finally(() => setSessionsLoading(false))
-  }, [])
+  }, [activeProject])
 
   // Load session when selected
   useEffect(() => {
-    if (!selectedId) return
+    if (!selectedId || !activeProject) return
     setSessionLoading(true)
     setSession(null)
     setSessionError(null)
-    fetchSession(selectedId)
-      .then(data => {
-        setSession(data)
-      })
+    fetchSession(activeProject.id, selectedId)
+      .then(data => setSession(data))
       .catch(e => setSessionError(e.message))
       .finally(() => setSessionLoading(false))
-  }, [selectedId])
+  }, [selectedId, activeProject])
+
+  if (!activeProject) {
+    return (
+      <ProjectList
+        projects={projects}
+        loading={projectsLoading}
+        error={projectsError}
+        onSelect={setActiveProject}
+      />
+    )
+  }
 
   return (
     <div className="flex h-screen bg-gray-50 font-sans">
-      {/* Left panel: session list */}
       <div className="w-72 flex-shrink-0 flex flex-col h-full overflow-hidden">
         <SessionList
           sessions={sessions}
@@ -52,10 +85,11 @@ export default function App() {
           onSelect={setSelectedId}
           loading={sessionsLoading}
           error={sessionsError}
+          projectName={activeProject.name}
+          onBack={() => setActiveProject(null)}
         />
       </div>
 
-      {/* Right panel: session viewer */}
       <div className="flex-1 flex flex-col h-full overflow-hidden">
         <SessionViewer
           session={session}

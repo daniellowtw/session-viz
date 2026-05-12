@@ -1,3 +1,11 @@
+// A top-level project (one directory under ~/.claude/projects)
+export interface Project {
+  id: string            // raw dir name (e.g. "-home-daniel-co-foodie")
+  name: string          // decoded path (e.g. "/home/daniel/co/foodie")
+  session_count: number
+  last_active: string | null
+}
+
 // Session summary for the list view
 export interface SessionSummary {
   id: string
@@ -15,27 +23,23 @@ export interface SessionSummary {
 export interface SessionDetail {
   id: string
   created_at: string
+  cwd: string | null
   events: SessionEvent[]
 }
 
-// Raw event from JSONL
+// Raw (normalized) event from JSONL
 export interface SessionEvent {
   type: 'session' | 'message' | 'custom' | 'model_change' | 'thinking_level_change' | string
   id: string
-  parentId: string | null
+  parentId?: string | null
   timestamp: string
-  // session fields
   version?: number
   cwd?: string
-  // model_change fields
   modelId?: string
   provider?: string
-  // thinking_level_change
   thinkingLevel?: string
-  // custom fields
   customType?: string
   data?: Record<string, unknown>
-  // message fields
   message?: MessagePayload
 }
 
@@ -43,6 +47,7 @@ export interface MessagePayload {
   role: 'user' | 'assistant' | 'toolResult'
   content: ContentBlock[]
   timestamp?: number
+  model?: string
   usage?: {
     cost?: {
       total?: number
@@ -78,5 +83,6 @@ export interface ToolCallBlock {
 export interface ToolResultBlock {
   type: 'toolResult'
   toolCallId?: string
+  text?: string
   content?: ContentBlock[]
 }
