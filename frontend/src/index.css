@@ -1,0 +1,19 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* {
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+/* Prose overrides for markdown in assistant messages */
+.prose p { margin-top: 0.5em; margin-bottom: 0.5em; }
+.prose ul, .prose ol { margin-top: 0.25em; margin-bottom: 0.25em; }
+.prose h1, .prose h2, .prose h3 { margin-top: 0.75em; margin-bottom: 0.25em; }
+.prose code::before, .prose code::after { content: ''; }
