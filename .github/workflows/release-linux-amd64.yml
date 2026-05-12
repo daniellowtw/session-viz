@@ -1,0 +1,51 @@
+name: Release Linux AMD64
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install frontend deps
+        run: npm ci
+        working-directory: frontend
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Stage artifact
+        run: |
+          mkdir -p dist
+          cp target/release/session-viz dist/session-viz-linux-amd64
+          (cd dist && sha256sum session-viz-linux-amd64 > session-viz-linux-amd64.sha256)
+
+      - name: Upload to release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/session-viz-linux-amd64 dist/session-viz-linux-amd64.sha256 --clobber
+
+      - name: Upload workflow artifact
+        if: github.event_name != 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: session-viz-linux-amd64
+          path: dist/
