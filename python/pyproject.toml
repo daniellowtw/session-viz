@@ -1,0 +1,16 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "session-viz"
+version = "0.1.0"
+description = "Claude Code session browser"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+session-viz = "session_viz.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/session_viz"]
